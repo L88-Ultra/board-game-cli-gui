@@ -1,0 +1,359 @@
+@startuml BoardGamePlatform
+skinparam classAttributeIconSize 0
+skinparam classFontSize 12
+skinparam classBackgroundColor #2C2C2E
+skinparam classBorderColor #636366
+skinparam classArrowColor #0A84FF
+skinparam classFontColor #F2F2F7
+skinparam classAttributeFontColor #C7C7CC
+skinparam stereotypeCBackgroundColor #3A3A3C
+skinparam stereotypeCBorderColor #0A84FF
+skinparam packageBackgroundColor #1C1C1E
+skinparam packageBorderColor #48484A
+skinparam packageFontColor #8E8E93
+skinparam shadowing false
+skinparam linetype ortho
+
+' ════════════════════════════════════════
+'  BACKEND
+' ════════════════════════════════════════
+
+package "backend" {
+
+  class Board {
+    - _size : int
+    - _grid : list[list[int]]
+    + size : int
+    + get(row, col) : int
+    + place(row, col, color) : Board
+    + remove(row, col) : Board
+    + neighbors(row, col) : list
+    + is_empty(row, col) : bool
+    + is_full() : bool
+    + count(color) : int
+    + copy() : Board
+    + to_list() : list
+    + {static} from_grid(grid) : Board
+  }
+
+  package "rules" {
+
+    abstract class GameRule {
+      + {abstract} game_name : str
+      + {abstract} validate_move(board, row, col, color, history) : str
+      + {abstract} apply_move(board, row, col, color) : MoveResult
+      + {abstract} check_winner(board, last_row, last_col, last_color) : int
+      + {abstract} can_pass() : bool
+    }
+
+    class MoveResult {
+      + board : Board
+      + captured : int
+      + message : str
+    }
+
+    class GobangRule {
+      + game_name : str = "五子棋"
+      + validate_move(...) : str
+      + apply_move(...) : MoveResult
+      + check_winner(...) : int
+      + can_pass() : bool
+      + is_draw(board) : bool
+      - _has_five(board, row, col, color) : bool
+    }
+
+    class GoRule {
+      + game_name : str = "围棋"
+      + validate_move(...) : str
+      + apply_move(...) : MoveResult
+      + check_winner(...) : int
+      + can_pass() : bool
+      + score_game(board, komi) : dict
+      - _get_group_and_liberties(board, row, col) : tuple
+      - _capture_dead_stones(board, row, col, color) : Board
+      - _flood_fill_territory(board, r, c, visited) : tuple
+    }
+
+    GameRule <|-- GobangRule : extends
+    GameRule <|-- GoRule : extends
+    GameRule ..> MoveResult : returns
+  }
+
+  class GameStatus {
+    + {static} WAITING  = "waiting"
+    + {static} PLAYING  = "playing"
+    + {static} SCORING  = "scoring"
+    + {static} FINISHED = "finished"
+  }
+
+  class GameResult {
+    + winner : int
+    + reason : str
+    + score_info : dict
+  }
+
+  class GameEngine {
+    - _size : int
+    - _board : Board
+    - _rule : GameRule
+    - _current_color : int
+    - _status : str
+    - _move_count : int
+    - _consecutive_passes : int
+    - _captured : dict
+    - _undo_snapshot : tuple
+    - _ko_board : Board
+    - _dead_marked : set
+    - _scoring_board : Board
+    + place(row, col) : str
+    + pass_move() : str
+    + undo() : str
+    + resign() : str
+    + toggle_dead_stone(row, col) : str
+    + confirm_score() : str
+    + cancel_scoring() : str
+    + save_game(filepath) : str
+    + load_game(filepath) : str
+    + get_state_summary() : dict
+    + get_dead_marked() : set
+    - _push_history()
+    - _enter_scoring()
+    - _finalize_go_game()
+    - _get_connected_group(board, row, col) : set
+  }
+
+  class GameFactory {
+    + {static} SUPPORTED : dict
+    + {static} create(game_type, size) : GameEngine
+  }
+
+  class GameMemento {
+    + game_type : str
+    + board_grid : list
+    + current_color : int
+    + move_count : int
+    + consecutive_passes : int
+    + captured : dict
+    + to_dict() : dict
+    + {static} from_dict(data) : GameMemento
+  }
+
+  class GameSerializer {
+    + {static} save(memento, filepath)
+    + {static} load(filepath) : GameMemento
+  }
+
+  ' Backend relationships
+  GameEngine o--> Board : _board
+  GameEngine o--> GameRule : _rule <<Strategy>>
+  GameEngine ..> GameResult : creates
+  GameEngine ..> GameMemento : creates/restores <<Memento>>
+  GameFactory ..> GameEngine : creates <<Factory>>
+  GameFactory ..> GobangRule : instantiates
+  GameFactory ..> GoRule : instantiates
+  GameSerializer ..> GameMemento : serializes
+  GameMemento ..> Board : snapshots
+}
+
+' ════════════════════════════════════════
+'  CLIENT  (CLI)
+' ════════════════════════════════════════
+
+package "client" {
+
+  class ParsedCommand {
+    + name : str
+    + args : list[str]
+    + error : str
+    + is_valid : bool
+  }
+
+  class CommandParser {
+    - COMMANDS : dict
+    + parse(raw) : ParsedCommand
+  }
+
+  class GameController {
+    - _engine : GameEngine
+    + handle(cmd) : str
+    + is_game_active() : bool
+    + has_game() : bool
+    - _cmd_new(cmd) : str
+    - _cmd_place(cmd) : str
+    - _cmd_pass(cmd) : str
+    - _cmd_undo(cmd) : str
+    - _cmd_dead(cmd) : str
+    - _cmd_confirm(cmd) : str
+    - _cmd_resume(cmd) : str
+  }
+
+  abstract class UIComponent {
+    + {abstract} render(**kwargs) : str
+  }
+
+  class BoardComponent {
+    + render(board) : str
+  }
+
+  class StatusBarComponent {
+    + render(...) : str
+  }
+
+  class HintPanelComponent {
+    + render(can_pass) : str
+  }
+
+  abstract class UIBuilder {
+    + {abstract} set_board(board)
+    + {abstract} set_status(**kwargs)
+    + {abstract} set_hints(visible, can_pass)
+    + {abstract} get_result() : str
+  }
+
+  class CLIUIBuilder {
+    - _parts : list[str]
+    + set_board(board)
+    + set_status(**kwargs)
+    + set_hints(visible, can_pass)
+    + get_result() : str
+  }
+
+  class UIDirector {
+    - _builder : UIBuilder
+    + construct(state, hints_visible) : str
+  }
+
+  class CLIRenderer {
+    - _hints_visible : bool
+    + render(state) : str
+    + toggle_hints() : str
+    + render_message(msg) : str
+  }
+
+  ' CLI relationships
+  CommandParser ..> ParsedCommand : creates
+  GameController o--> GameEngine : delegates
+  GameController ..> ParsedCommand : consumes
+  UIComponent <|-- BoardComponent
+  UIComponent <|-- StatusBarComponent
+  UIComponent <|-- HintPanelComponent
+  UIBuilder <|-- CLIUIBuilder
+  CLIUIBuilder o--> BoardComponent
+  CLIUIBuilder o--> StatusBarComponent
+  CLIUIBuilder o--> HintPanelComponent
+  UIDirector o--> UIBuilder : directs <<Builder>>
+  CLIRenderer o--> UIDirector
+}
+
+' ════════════════════════════════════════
+'  GUI
+' ════════════════════════════════════════
+
+package "gui" {
+
+  class BoardCanvas {
+    - _board : Board
+    - _last_pos : tuple
+    - _hover_pos : tuple
+    - _interactive : bool
+    - _on_click : Callable
+    + draw(board, last_pos, interactive, dead_marked, is_scoring)
+    - _draw_grid()
+    - _draw_stars()
+    - _draw_stones()
+    - _draw_dead_marks(dead_marked)
+    - _draw_scoring_banner()
+    - _draw_hover()
+    - _to_pixel(row, col) : tuple
+    - _to_grid(x, y) : tuple
+  }
+
+  class ControlPanel {
+    - _game_type : StringVar
+    - _size_var : IntVar
+    - _btn_pass : Button
+    - _scoring_frame : Frame
+    + update_state(state)
+    + log(msg, tag)
+  }
+
+  class GUIRenderer {
+    - _canvas : BoardCanvas
+    - _panel : ControlPanel
+    - _last_pos : tuple
+    + render(state)
+    + set_last_pos(row, col)
+    + clear_last_pos()
+    + log(msg, tag)
+  }
+
+  class GUIController {
+    - _engine : GameEngine
+    - _renderer : GUIRenderer
+    + on_board_click(row, col)
+    + on_new_game(game_type, size)
+    + on_undo()
+    + on_resign()
+    + on_pass()
+    + on_confirm_score()
+    + on_cancel_scoring()
+    + on_save()
+    + on_load()
+    + on_score()
+  }
+
+  class BoardGameApp {
+    - _canvas : BoardCanvas
+    - _panel : ControlPanel
+    - _renderer : GUIRenderer
+    - _ctrl : GUIController
+    + run()
+  }
+
+  ' GUI relationships
+  GUIRenderer o--> BoardCanvas
+  GUIRenderer o--> ControlPanel
+  GUIController o--> GUIRenderer
+  GUIController o--> GameEngine : delegates
+  BoardGameApp o--> BoardCanvas
+  BoardGameApp o--> ControlPanel
+  BoardGameApp o--> GUIRenderer
+  BoardGameApp o--> GUIController
+}
+
+' ════════════════════════════════════════
+'  CROSS-PACKAGE NOTES
+' ════════════════════════════════════════
+
+note top of GameRule
+  **策略模式 Strategy**
+  GameEngine 依赖抽象接口，
+  运行时由 GobangRule/GoRule 决定行为。
+  客户端无条件分支。
+end note
+
+note top of GameFactory
+  **工厂模式 Factory**
+  隐藏规则类实例化细节，
+  客户端只传字符串类型。
+end note
+
+note bottom of GameMemento
+  **备忘录模式 Memento**
+  封装完整快照，JSON持久化，
+  与 GameEngine 内部解耦。
+end note
+
+note bottom of UIDirector
+  **建造者模式 Builder**
+  Director 定义组装顺序，
+  Builder 负责拼接各 Component。
+end note
+
+note bottom of GUIController
+  **命令模式 Command**
+  用户操作经 Parser 解析后，
+  Controller 分派执行并支持 undo。
+end note
+
+@enduml
